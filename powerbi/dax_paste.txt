@@ -1,0 +1,185 @@
+Power BI DAX paste file
+Copy one formula at a time. Do not paste the title lines.
+
+============================================================
+A. TABLE: Calendar
+Home / Modeling > New table
+============================================================
+
+Calendar =
+CALENDAR (
+    DATE ( YEAR ( MIN ( Orders[order_date] ) ), 1, 1 ),
+    DATE ( YEAR ( MAX ( Orders[order_date] ) ), 12, 31 )
+)
+
+============================================================
+B. COLUMNS on Calendar
+Select Calendar, then New column. Paste only the formula.
+============================================================
+
+Year = YEAR ( Calendar[Date] )
+
+Month Number = MONTH ( Calendar[Date] )
+
+Month Name = FORMAT ( Calendar[Date], "MMMM" )
+
+Year-Month = FORMAT ( Calendar[Date], "YYYY-MM" )
+
+============================================================
+C. COLUMNS on Orders
+Select Orders, then New column.
+============================================================
+
+Sales =
+IF (
+    NOT ISBLANK ( Orders[quantity] ),
+    Orders[quantity] * RELATED ( Products[unit_price] )
+)
+
+Order Value =
+VAR Sales = Orders[quantity] * RELATED ( Products[unit_price] )
+RETURN
+    IF (
+        NOT ISBLANK ( Orders[quantity] )
+            && NOT ISBLANK ( Orders[discount] ),
+        Sales * ( 1 - Orders[discount] )
+    )
+
+Discount Band =
+SWITCH (
+    TRUE (),
+    Orders[discount] = 0, "0% (no discount)",
+    Orders[discount] <= 0.10, "0-10%",
+    Orders[discount] <= 0.20, "10-20%",
+    "20%+"
+)
+
+============================================================
+D. MEASURES on _Measures
+Select _Measures, then New measure.
+============================================================
+
+---- Sales ----
+
+
+
+
+---- Time ----
+
+Sales Share by Period =
+DIVIDE ( [Net Order Value], CALCULATE ( [Net Order Value], ALL ( Calendar ) ) )
+
+Order Share by Period =
+DIVIDE ( [Distinct Orders], CALCULATE ( [Distinct Orders], ALL ( Calendar ) ) )
+
+Previous Month Net Order Value =
+CALCULATE ( [Net Order Value], DATEADD ( Calendar[Date], -1, MONTH ) )
+
+Month over Month Change =
+DIVIDE (
+    [Net Order Value] - [Previous Month Net Order Value],
+    [Previous Month Net Order Value]
+)
+
+Month Sales Rank =
+RANKX ( ALL ( Calendar[Year-Month] ), [Net Order Value], , DESC, Dense )
+
+---- Products ----
+
+Product Sales Share =
+DIVIDE ( [Net Order Value], CALCULATE ( [Net Order Value], ALL ( Products ) ) )
+
+Product Units Rank =
+RANKX ( ALL ( Products[product_id] ), [Units Sold], , DESC )
+
+Product Sales Rank =
+RANKX ( ALL ( Products[product_id] ), [Net Order Value], , DESC )
+
+Product Rank Difference = [Product Units Rank] - [Product Sales Rank]
+
+Average Discount = AVERAGE ( Orders[discount] )
+
+---- Customers ----
+
+Purchasing Customers =
+CALCULATE (
+    DISTINCTCOUNT ( Orders[customer_id] ),
+    TREATAS ( VALUES ( Customers[customer_id] ), Orders[customer_id] )
+)
+
+Customer Distinct Orders =
+CALCULATE ( [Distinct Orders], ALLEXCEPT ( Orders, Orders[customer_id] ) )
+
+Repeat Customers =
+SUMX (
+    VALUES ( Orders[customer_id] ),
+    IF ( [Customer Distinct Orders] > 1, 1, 0 )
+)
+
+Repeat Customer Rate =
+DIVIDE ( [Repeat Customers], [Purchasing Customers] )
+
+Top 10 Customers Sales Share =
+VAR CustomerRank =
+    RANKX ( ALL ( Customers[customer_id] ), CALCULATE ( [Net Order Value] ) )
+VAR Top10Value =
+    CALCULATE ( [Net Order Value], FILTER ( ALL ( Customers ), CustomerRank <= 10 ) )
+RETURN
+    DIVIDE ( Top10Value, CALCULATE ( [Net Order Value], ALL ( Customers ) ) )
+
+---- Operations and payments ----
+
+Order Status Share =
+DIVIDE ( [Distinct Orders], CALCULATE ( [Distinct Orders], ALL ( Orders[status] ) ) )
+
+Cancellation Rate =
+DIVIDE (
+    CALCULATE ( [Distinct Orders], Orders[status] = "Cancelled" ),
+    CALCULATE ( [Distinct Orders], ALL ( Orders[status] ) )
+)
+
+Returned Status Share =
+DIVIDE (
+    CALCULATE ( [Distinct Orders], Orders[status] = "Returned" ),
+    CALCULATE ( [Distinct Orders], ALL ( Orders[status] ) )
+)
+
+Payment Coverage =
+DIVIDE ( DISTINCTCOUNT ( Payments[order_id] ), [Distinct Orders] )
+
+Unmatched Payments =
+CALCULATE (
+    COUNTROWS ( Payments ),
+    FILTER ( Payments, ISBLANK ( RELATED ( Orders[order_id] ) ) )
+)
+
+Orders Without Payment =
+VAR OrdersWithPayment = DISTINCTCOUNT ( Payments[order_id] )
+RETURN [Distinct Orders] - OrdersWithPayment
+
+Payment Status Share =
+DIVIDE (
+    COUNTROWS ( Payments ),
+    CALCULATE ( COUNTROWS ( Payments ), ALL ( Payments[payment_status] ) )
+)
+
+Unmatched Customer Orders =
+CALCULATE (
+    [Distinct Orders],
+    FILTER ( Orders, ISBLANK ( RELATED ( Customers[customer_id] ) ) )
+)
+
+Excluded Financial Rows =
+CALCULATE ( COUNTROWS ( Orders ), ISBLANK ( Orders[Order Value] ) )
+
+Missing Order Dates =
+CALCULATE ( COUNTROWS ( Orders ), ISBLANK ( Orders[order_date] ) )
+
+============================================================
+E. COLUMN on Customers
+Create AFTER the Customer Distinct Orders measure exists.
+Select Customers, then New column.
+============================================================
+
+Customer Type =
+IF ( [Customer Distinct Orders] > 1, "Repeat", "One-time" )
